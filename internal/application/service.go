@@ -59,7 +59,7 @@ func New(zalo domain.ZaloGateway, formatter domain.EventFormatter, codec BundleC
 }
 
 func (s *Service) Start(ctx context.Context) error {
-	cfg := s.Config()
+	cfg := s.configSnapshot(false)
 	if cfg == nil || len(cfg.ZaloCredentials) == 0 {
 		return nil
 	}
@@ -73,13 +73,22 @@ func (s *Service) Close() {
 }
 
 func (s *Service) Config() *domain.BotConfig {
+	return s.configSnapshot(true)
+}
+
+func (s *Service) configSnapshot(redactCredentials bool) *domain.BotConfig {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.config == nil {
 		return nil
 	}
 	copy := *s.config
-	copy.ZaloCredentials = nil
+	copy.Branches = append([]string(nil), s.config.Branches...)
+	copy.Events = append([]string(nil), s.config.Events...)
+	copy.ZaloCredentials = append(json.RawMessage(nil), s.config.ZaloCredentials...)
+	if redactCredentials {
+		copy.ZaloCredentials = nil
+	}
 	return &copy
 }
 
@@ -105,6 +114,14 @@ func (s *Service) CompleteSetup(ctx context.Context, input SetupInput) (SetupRes
 	}
 	if input.GroupID == "" {
 		return SetupResult{}, errors.New("hãy chọn nhóm Zalo")
+	}
+	if len(input.GroupID) > 128 || len(input.Branches) > 100 || len(input.Events) > 100 {
+		return SetupResult{}, errors.New("cấu hình vượt quá giới hạn cho phép")
+	}
+	for _, value := range append(append([]string(nil), input.Branches...), input.Events...) {
+		if len(value) > 200 {
+			return SetupResult{}, errors.New("tên branch hoặc event quá dài")
+		}
 	}
 	if len(input.Events) == 0 {
 		input.Events = []string{"push", "pull_request", "workflow_run"}
@@ -139,7 +156,7 @@ func (s *Service) CompleteSetup(ctx context.Context, input SetupInput) (SetupRes
 	return SetupResult{Bundle: bundle, WebhookSecret: secret}, nil
 }
 
-func (s *Service) HandleWebhook(event, deliveryID, signature string, payload []byte) error {
+func (s *Service) HandleWebhook(ctx context.Context, event, deliveryID, signature string, payload []byte) error {
 	s.mu.RLock()
 	if s.config == nil {
 		s.mu.RUnlock()
@@ -150,11 +167,9 @@ func (s *Service) HandleWebhook(event, deliveryID, signature string, payload []b
 	if !validSignature(payload, signature, cfg.WebhookSecret) {
 		return ErrInvalidSignature
 	}
-	if deliveryID != "" {
-		if _, loaded := s.deliveries.LoadOrStore(deliveryID, time.Now()); loaded {
-			return nil
-		}
-		time.AfterFunc(time.Hour, func() { s.deliveries.Delete(deliveryID) })
+	status, err := s.zalo.LoginStatus(ctx)
+	if err != nil || status.Status != "connected" {
+		return ErrZaloUnavailable
 	}
 	n, err := s.formatter.Format(event, payload)
 	if err != nil {
@@ -166,11 +181,23 @@ func (s *Service) HandleWebhook(event, deliveryID, signature string, payload []b
 	if n.Message == "" || !eventAllowed(cfg.Events, event) || !allowed(cfg.Branches, n.Branch) {
 		return nil
 	}
+	if deliveryID != "" {
+		if _, loaded := s.deliveries.LoadOrStore(deliveryID, time.Now()); loaded {
+			return nil
+		}
+	}
 	item := queuedNotification{deliveryID: deliveryID, groupID: cfg.GroupID, message: truncate(n.Message, 4000)}
 	select {
 	case s.queue <- item:
+		if deliveryID != "" {
+			time.AfterFunc(time.Hour, func() { s.deliveries.Delete(deliveryID) })
+		}
 		return nil
 	default:
+		// Cho phép GitHub Action thử lại cùng delivery sau khi hàng đợi bớt đầy.
+		if deliveryID != "" {
+			s.deliveries.Delete(deliveryID)
+		}
 		return ErrQueueFull
 	}
 }
@@ -180,6 +207,7 @@ var (
 	ErrInvalidSignature     = errors.New("chữ ký webhook không hợp lệ")
 	ErrRepositoryNotAllowed = errors.New("repository không được phép")
 	ErrQueueFull            = errors.New("hàng đợi thông báo đang đầy")
+	ErrZaloUnavailable      = errors.New("phiên Zalo chưa sẵn sàng")
 )
 
 func (s *Service) worker() {
@@ -250,10 +278,16 @@ func allowed(values []string, value string) bool {
 	return false
 }
 func eventAllowed(values []string, event string) bool {
-	if allowed(values, event) { return true }
+	if allowed(values, event) {
+		return true
+	}
 	for _, configured := range values {
-		if configured == "pull_request" && strings.HasPrefix(event, "pull_request_") { return true }
-		if configured == "workflow_run" && event == "workflow_job" { return true }
+		if configured == "pull_request" && strings.HasPrefix(event, "pull_request_") {
+			return true
+		}
+		if configured == "workflow_run" && event == "workflow_job" {
+			return true
+		}
 	}
 	return false
 }

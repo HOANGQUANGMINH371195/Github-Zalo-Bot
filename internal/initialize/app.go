@@ -2,6 +2,7 @@ package initialize
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -24,7 +25,11 @@ type App struct {
 
 func Build(ctx context.Context) (*App, error) {
 	password := strings.TrimSpace(os.Getenv("SETUP_PASSWORD"))
-	codec, err := bundle.New(password)
+	if len(password) < 12 {
+		return nil, fmt.Errorf("SETUP_PASSWORD phải có ít nhất 12 ký tự")
+	}
+	encryptionKey := strings.TrimSpace(os.Getenv("BUNDLE_ENCRYPTION_KEY"))
+	codec, err := bundle.New(encryptionKey)
 	if err != nil {
 		return nil, err
 	}

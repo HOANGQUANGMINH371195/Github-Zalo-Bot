@@ -1,18 +1,31 @@
 # GitHub to Zalo Bot
 
-Bot nhận GitHub webhook và gửi thông báo vào nhóm Zalo. Phần dịch vụ được viết bằng Go, còn mọi tương tác với Zalo được cô lập trong một adapter Node.js dùng `zca-js`.
+Bot nhận sự kiện GitHub và gửi thông báo vào nhóm Zalo. Phần dịch vụ được viết bằng Go, còn mọi tương tác với Zalo được cô lập trong một adapter Node.js dùng `zca-js`.
 
-Dự án hướng tới người không chuyên lập trình: có thể triển khai trên Render Free, đăng nhập bằng QR, chọn nhóm và tạo cấu hình ngay trên giao diện web; không cần clone source và không cần database.
+Dự án hướng tới người không chuyên lập trình: có thể triển khai trên Render Free, đăng nhập bằng QR, chọn nhóm và tạo cấu hình ngay trên giao diện web; không cần clone source, database hoặc uptime monitor.
+
+## Cách bot chạy
+
+Bot không cần chạy liên tục 24/7 và không polling GitHub:
+
+1. Khi repository có push, pull request hoặc sự kiện đã chọn, GitHub Actions khởi chạy.
+2. Action gọi endpoint của bot và tự thử lại trong lúc Render Free thức dậy.
+3. Render khởi động tiến trình, đọc `BOT_CONFIG_BUNDLE` và khôi phục **cùng phiên Zalo đã lưu** bằng cookie, IMEI và user-agent cũ. Bot không tạo QR, thiết bị hoặc tài khoản mới ở mỗi event.
+4. Bot xác minh chữ ký, gửi thông báo rồi không tạo thêm traffic. Render tự sleep lại sau thời gian idle của gói Free.
+
+Nếu nhiều event đến trong cùng thời gian Render còn thức, phiên đang kết nối được dùng lại. Chỉ khi Render đã sleep/restart thì tiến trình mới phải khôi phục phiên một lần nữa.
 
 ## Giới hạn cần biết
 
-Đây là giải pháp dùng API Zalo cá nhân không chính thức. Zalo có thể thay đổi giao thức hoặc giới hạn tài khoản. Nên dùng tài khoản phụ dành riêng cho bot, không gửi thông báo với tần suất quá cao và không dùng cho dữ liệu nhạy cảm.
+Đây là giải pháp dùng API Zalo cá nhân không chính thức. Vì vậy không ai có thể bảo đảm tài khoản sẽ không bị cảnh báo, thu hồi phiên hoặc khóa. Việc quét QR/tạo phiên mới liên tục có rủi ro cao hơn; dự án này không làm như vậy mà tái sử dụng cùng phiên đã lưu. Tuy nhiên mỗi lần Render khởi động lại vẫn cần xác thực phiên cookie với Zalo. Nên dùng tài khoản phụ dành riêng cho bot, giữ nguyên vùng deploy, không đăng nhập/đăng xuất bất thường và không gửi thông báo với tần suất quá cao.
 
-Render Free sẽ sleep sau 15 phút không có request và có thể mất khoảng một phút để thức lại. GitHub chỉ chờ webhook khoảng 10 giây và không tự redeliver delivery thất bại. Vì vậy webhook có thể đánh thức Render nhưng event đầu tiên sau khi sleep vẫn có thể bị mất. Để nhận thông báo ổn định trên bản Free, hãy dùng một uptime monitor miễn phí gọi `https://<ten-service>.onrender.com/health` mỗi 10 phút. Đây là thao tác trên web, không cần clone hoặc sửa code. Nếu không dùng monitor, bạn chấp nhận khả năng phải vào GitHub Webhook Deliveries và chọn **Redeliver** cho event đầu tiên.
+Render Free sẽ sleep sau 15 phút không có request và có thể mất khoảng một phút để thức lại. GitHub webhook trực tiếp chỉ chờ khoảng 10 giây và không tự redeliver khi thất bại. Vì vậy cấu hình khuyến nghị dùng GitHub Action đi kèm để retry lúc cold start, thay vì uptime monitor hoặc webhook trực tiếp.
 
-Tham khảo: [giới hạn Render Free](https://render.com/docs/free) và [cách GitHub xử lý webhook thất bại](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries).
+GitHub Actions dùng standard runner là miễn phí cho repository public. Repository private dùng hạn mức phút miễn phí của tài khoản; repository có tần suất event rất lớn có thể hết hạn mức. Render và GitHub có thể thay đổi chính sách Free trong tương lai. Tham khảo [giới hạn Render Free](https://render.com/docs/free), [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage) và [cách GitHub xử lý webhook thất bại](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries).
 
 Render Free cũng dùng filesystem tạm, vì vậy dự án không lưu phiên vào file. Phiên Zalo và cấu hình được mã hóa thành `BOT_CONFIG_BUNDLE`, sau đó lưu dưới dạng biến môi trường Render để còn nguyên qua sleep, restart và deploy lại.
+
+Từ bản dùng khóa mã hóa riêng, bundle có tiền tố `gzb2`. Bundle `gzb1` cũ không được tự động giải mã bằng `SETUP_PASSWORD` nữa để tránh dùng password hash yếu; người nâng cấp từ bản cũ cần quét QR và tạo bundle mới một lần.
 
 Cơ chế này không làm cookie Zalo tồn tại vĩnh viễn. Cookie vẫn có thể hết hạn hoặc bị thu hồi khi:
 
@@ -28,28 +41,26 @@ Khi đó cần quét QR lại và thay `BOT_CONFIG_BUNDLE`. Không có hệ th�
 [Mở trang Deploy to Render](https://render.com/deploy?repo=https://github.com/HOANGQUANGMINH371195/Github-Zalo-Bot)
 
 1. Đăng nhập Render và tạo Blueprint từ liên kết trên.
-2. Khi Render hỏi `SETUP_PASSWORD`, nhập mật khẩu riêng có ít nhất 12 ký tự. Hãy lưu mật khẩu này; nó vừa bảo vệ trang setup vừa dùng để mã hóa cấu hình.
+2. Khi Render hỏi `SETUP_PASSWORD`, nhập mật khẩu riêng có ít nhất 12 ký tự. Hãy lưu mật khẩu này để mở trang setup. Render tự sinh `BUNDLE_ENCRYPTION_KEY` riêng để mã hóa cấu hình.
 3. Chờ deploy xong và mở URL của service.
 4. Trình duyệt hỏi HTTP Basic Auth. Username có thể là `admin`; password là `SETUP_PASSWORD`.
 5. Chọn **Tạo mã QR**, quét bằng tài khoản Zalo dành cho bot và xác nhận trên điện thoại.
 6. Chọn nhóm, repository, branch và event trên giao diện. Người dùng không phải tự tìm Zalo group ID.
 7. Chọn **Tạo cấu hình** rồi sao chép giá trị được tạo.
 8. Trong Render mở **Environment**, thêm `BOT_CONFIG_BUNDLE`, dán giá trị, sau đó chọn **Save and deploy**.
-9. Làm theo thông tin Payload URL và Secret trên giao diện để thêm webhook trong GitHub.
-10. Tạo uptime monitor miễn phí với URL `https://<ten-service>.onrender.com/health`, method GET và chu kỳ 10 phút.
+9. Trong repository cần theo dõi, tạo Actions secret và file workflow đúng theo nội dung giao diện sinh sẵn. Có thể tạo cả hai trực tiếp trên website GitHub.
 
-Sau bước 8, mọi lần push code vào repository bot sẽ kích hoạt Render auto-deploy nhưng không làm mất phiên vì biến môi trường vẫn được giữ. Uptime monitor ở bước 10 giữ service sẵn sàng nhận webhook trong giới hạn của Render Free.
+Sau bước 9, event GitHub mới sẽ đánh thức bot khi cần. Không có uptime monitor, cron hoặc kết nối chạy nền. Push vào chính repository `Github-Zalo-Bot` mới kích hoạt auto-deploy của Render; push vào repository được theo dõi chỉ kích hoạt workflow thông báo.
 
-## Cấu hình GitHub webhook
+## Cấu hình GitHub Actions
 
-Trong repository cần theo dõi, mở **Settings**, **Webhooks**, **Add webhook**:
+Trong repository cần theo dõi:
 
-- Payload URL: `https://<ten-service>.onrender.com/webhooks/github`
-- Content type: `application/json`
-- Secret: giá trị giao diện setup sinh ra
-- Active: bật
+1. Mở **Settings**, **Secrets and variables**, **Actions**, tạo repository secret tên `ZALO_BOT_WEBHOOK_SECRET` bằng secret do giao diện bot sinh ra.
+2. Mở tab **Actions** hoặc **Code**, tạo `.github/workflows/zalo-notify.yml` và dán workflow do giao diện bot sinh ra.
+3. Commit file. Từ event tiếp theo, Action sẽ đánh thức Render và retry tối đa khoảng vài phút.
 
-Nếu trên giao diện chọn **Mọi event**, chọn **Send me everything** trong GitHub. Nếu không, chọn các event tương ứng.
+Workflow chỉ chạy cho các event được liệt kê trong file. GitHub không có wildcard “mọi event” cho Actions, nên lựa chọn **Mọi event được liệt kê** sinh danh sách các event phổ biến mà dự án hỗ trợ. Trigger `workflow_run` mặc định theo dõi workflow tên `CI`; sửa `workflows: ["CI"]` trong YAML nếu workflow nguồn dùng tên khác. Giới hạn này cũng tránh workflow thông báo tự kích hoạt lại chính nó. Có thể bổ sung trigger hợp lệ khác; formatter tổng quát vẫn xử lý payload đó. Với pull request từ fork, GitHub không cấp repository secret cho workflow không tin cậy nên thông báo có thể bị bỏ qua.
 
 Bot có định dạng chi tiết cho:
 
@@ -62,7 +73,7 @@ Bot có định dạng chi tiết cho:
 
 Mọi GitHub event khác vẫn được hỗ trợ bằng định dạng tổng quát gồm tên event, action, người thực hiện, repository và liên kết. Vì payload của GitHub rất đa dạng, định dạng tổng quát không thể cung cấp đầy đủ chi tiết riêng của từng loại event.
 
-Webhook được xác thực bằng HMAC-SHA256, giới hạn payload 2 MiB, kiểm tra đúng repository, lọc branch/event, chống delivery trùng trong bộ nhớ và gửi lại tối đa ba lần khi Zalo lỗi tạm thời.
+Action ký payload bằng HMAC-SHA256. Server giới hạn payload 2 MiB, kiểm tra đúng repository, lọc branch/event, chống delivery trùng trong bộ nhớ và gửi lại tối đa ba lần khi Zalo lỗi tạm thời. Secret không được ghi vào workflow hay log.
 
 ## Khi phiên Zalo hết hạn
 
@@ -71,7 +82,7 @@ Webhook được xác thực bằng HMAC-SHA256, giới hạn payload 2 MiB, ki�
 3. Tạo cấu hình mới. Webhook secret cũ được giữ lại nếu service vẫn đọc được bundle cũ.
 4. Thay giá trị `BOT_CONFIG_BUNDLE` trong Render và deploy lại.
 
-Nếu `SETUP_PASSWORD` bị đổi, bundle cũ không thể giải mã. Khi đó xóa `BOT_CONFIG_BUNDLE`, deploy, đăng nhập QR và setup lại từ đầu.
+Đổi `SETUP_PASSWORD` không làm mất bundle vì khóa mã hóa đã được tách riêng. Nếu `BUNDLE_ENCRYPTION_KEY` bị đổi hoặc mất, bundle cũ không thể giải mã; khi đó cần xóa `BOT_CONFIG_BUNDLE`, deploy, đăng nhập QR và setup lại từ đầu.
 
 ## Kiến trúc DDD
 
@@ -98,6 +109,7 @@ cd bridge
 npm ci
 cd ..
 export SETUP_PASSWORD='a-local-password-at-least-12-chars'
+export BUNDLE_ENCRYPTION_KEY='a-local-random-key-at-least-32-characters'
 go run ./cmd/server
 ```
 

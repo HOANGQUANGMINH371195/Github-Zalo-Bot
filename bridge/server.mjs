@@ -8,6 +8,8 @@ const zalo = new Zalo({ logging: false, checkUpdate: false });
 let api = null;
 let state = { status: "idle", qrImage: "", accountName: "", error: "" };
 let loginPromise = null;
+let abortLogin = null;
+let loginGeneration = 0;
 
 function credentials() {
   if (!api) return null;
@@ -25,17 +27,23 @@ async function loginWithCredentials(value) {
   try {
     api = await zalo.login(value);
     state.status = "connected";
-  } catch (error) {
+  } catch {
     api = null;
-    state = { status: "login_required", qrImage: "", accountName: "", error: String(error?.message || error) };
+    console.error("Zalo credential login failed");
+    state = { status: "login_required", qrImage: "", accountName: "", error: "Phiên Zalo không còn hợp lệ" };
   }
 }
 
 function startQRLogin() {
-  if (loginPromise || api) return;
+  if (abortLogin) abortLogin();
+  const generation = ++loginGeneration;
+  api = null;
+  abortLogin = null;
   state = { status: "generating", qrImage: "", accountName: "", error: "" };
-  loginPromise = zalo.loginQR({}, (event) => {
+  const currentLogin = zalo.loginQR({}, (event) => {
+    if (generation !== loginGeneration) return;
     if (event.type === LoginQRCallbackEventType.QRCodeGenerated) {
+      abortLogin = event.actions.abort;
       state = { status: "qr_ready", qrImage: `data:image/png;base64,${event.data.image}`, accountName: "", error: "" };
     } else if (event.type === LoginQRCallbackEventType.QRCodeScanned) {
       state = { status: "scanned", qrImage: "", accountName: event.data.display_name || "", error: "" };
@@ -47,16 +55,23 @@ function startQRLogin() {
       event.actions.abort();
     }
   }).then((loggedInAPI) => {
+    if (generation !== loginGeneration) return;
     api = loggedInAPI;
     state = { status: "connected", qrImage: "", accountName: state.accountName, error: "" };
-  }).catch((error) => {
+  }).catch(() => {
+    if (generation !== loginGeneration) return;
     api = null;
     if (state.status !== "expired" && state.status !== "declined") {
-      state = { status: "error", qrImage: "", accountName: "", error: String(error?.message || error) };
+      console.error("Zalo QR login failed");
+      state = { status: "error", qrImage: "", accountName: "", error: "Không thể đăng nhập Zalo bằng QR" };
     }
   }).finally(() => {
-    loginPromise = null;
+    if (generation === loginGeneration) {
+      loginPromise = null;
+      abortLogin = null;
+    }
   });
+  loginPromise = currentLogin;
 }
 
 function sendJSON(res, status, value) {
@@ -84,7 +99,7 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, api ? 200 : 401, state);
     }
     if (req.method === "POST" && req.url === "/login/qr") {
-      if (!api && !loginPromise) startQRLogin();
+      startQRLogin();
       return sendJSON(res, 202, state);
     }
     if (!api) return sendJSON(res, 409, { error: "Zalo chưa đăng nhập" });
@@ -108,8 +123,9 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { ok: true, result });
     }
     return sendJSON(res, 404, { error: "not found" });
-  } catch (error) {
-    sendJSON(res, 500, { error: String(error?.message || error) });
+  } catch {
+    console.error("Zalo bridge request failed");
+    sendJSON(res, 500, { error: "Thao tác với Zalo thất bại" });
   }
 });
 

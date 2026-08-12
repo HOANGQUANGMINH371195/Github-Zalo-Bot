@@ -8,7 +8,7 @@ import (
 )
 
 func TestRoundTrip(t *testing.T) {
-	codec, err := New("a-long-test-password")
+	codec, err := New("a-long-test-encryption-key-32-bytes")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +27,8 @@ func TestRoundTrip(t *testing.T) {
 }
 
 func TestWrongPassword(t *testing.T) {
-	a, _ := New("first-password")
-	b, _ := New("other-password")
+	a, _ := New("first-encryption-key-at-least-32")
+	b, _ := New("other-encryption-key-at-least-32")
 	encoded, _ := a.Encode(domain.BotConfig{Version: 1})
 	if _, err := b.Decode(encoded); err == nil {
 		t.Fatal("expected decode error")

@@ -4,7 +4,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,15 +13,18 @@ import (
 	"github.com/HOANGQUANGMINH371195/Github-Zalo-Bot/internal/domain"
 )
 
-const prefix = "gzb1."
+const prefix = "gzb2."
 
 type Codec struct{ key [32]byte }
 
-func New(password string) (*Codec, error) {
-	if len(password) < 12 {
-		return nil, errors.New("SETUP_PASSWORD phải có ít nhất 12 ký tự")
+func New(encryptionKey string) (*Codec, error) {
+	keyBytes := []byte(encryptionKey)
+	if len(keyBytes) < 32 {
+		return nil, errors.New("BUNDLE_ENCRYPTION_KEY phải có ít nhất 32 ký tự")
 	}
-	return &Codec{key: sha256.Sum256([]byte(password))}, nil
+	codec := &Codec{}
+	copy(codec.key[:], keyBytes[:32])
+	return codec, nil
 }
 
 func (c *Codec) Encode(config domain.BotConfig) (string, error) {
@@ -63,7 +65,7 @@ func (c *Codec) Decode(value string) (domain.BotConfig, error) {
 	nonce, ciphertext := data[:gcm.NonceSize()], data[gcm.NonceSize():]
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, []byte(prefix))
 	if err != nil {
-		return config, errors.New("không thể giải mã BOT_CONFIG_BUNDLE; kiểm tra SETUP_PASSWORD")
+		return config, errors.New("không thể giải mã BOT_CONFIG_BUNDLE; kiểm tra BUNDLE_ENCRYPTION_KEY")
 	}
 	if err := json.Unmarshal(plaintext, &config); err != nil {
 		return config, errors.New("nội dung BOT_CONFIG_BUNDLE không hợp lệ")

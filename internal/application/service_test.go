@@ -12,13 +12,24 @@ import (
 	"github.com/HOANGQUANGMINH371195/Github-Zalo-Bot/internal/domain"
 )
 
-type fakeZalo struct{ sent chan string }
+type fakeZalo struct {
+	sent             chan string
+	loginCredentials json.RawMessage
+	status           string
+}
 
 func (f *fakeZalo) StartQRLogin(context.Context) error { return nil }
 func (f *fakeZalo) LoginStatus(context.Context) (domain.LoginStatus, error) {
-	return domain.LoginStatus{Status: "connected"}, nil
+	status := f.status
+	if status == "" {
+		status = "connected"
+	}
+	return domain.LoginStatus{Status: status}, nil
 }
-func (f *fakeZalo) LoginWithCredentials(context.Context, json.RawMessage) error { return nil }
+func (f *fakeZalo) LoginWithCredentials(_ context.Context, credentials json.RawMessage) error {
+	f.loginCredentials = append(json.RawMessage(nil), credentials...)
+	return nil
+}
 func (f *fakeZalo) ExportCredentials(context.Context) (json.RawMessage, error) {
 	return json.RawMessage(`{"imei":"x"}`), nil
 }
@@ -48,7 +59,7 @@ func TestHandleWebhook(t *testing.T) {
 	mac := hmac.New(sha256.New, []byte("secret"))
 	_, _ = mac.Write(payload)
 	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-	if err := s.HandleWebhook("push", "id", sig, payload); err != nil {
+	if err := s.HandleWebhook(context.Background(), "push", "id", sig, payload); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -59,7 +70,43 @@ func TestHandleWebhook(t *testing.T) {
 }
 
 func TestEventGroups(t *testing.T) {
-	if !eventAllowed([]string{"pull_request"}, "pull_request_review") { t.Fatal("pull_request should include review events") }
-	if !eventAllowed([]string{"workflow_run"}, "workflow_job") { t.Fatal("workflow_run should include workflow_job") }
-	if eventAllowed([]string{"push"}, "issues") { t.Fatal("unselected event should not be allowed") }
+	if !eventAllowed([]string{"pull_request"}, "pull_request_review") {
+		t.Fatal("pull_request should include review events")
+	}
+	if !eventAllowed([]string{"workflow_run"}, "workflow_job") {
+		t.Fatal("workflow_run should include workflow_job")
+	}
+	if eventAllowed([]string{"push"}, "issues") {
+		t.Fatal("unselected event should not be allowed")
+	}
+}
+
+func TestHandleWebhookRejectsUnavailableZaloSoRelayCanRetry(t *testing.T) {
+	z := &fakeZalo{sent: make(chan string, 1), status: "login_required"}
+	cfg := &domain.BotConfig{Repository: "owner/repo", GroupID: "1", WebhookSecret: "secret", Events: []string{"push"}}
+	s := New(z, fakeFormatter{}, fakeCodec{}, cfg)
+	defer s.Close()
+	payload := []byte(`{}`)
+	mac := hmac.New(sha256.New, []byte("secret"))
+	_, _ = mac.Write(payload)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if err := s.HandleWebhook(context.Background(), "push", "id", sig, payload); err != ErrZaloUnavailable {
+		t.Fatalf("got %v, want ErrZaloUnavailable", err)
+	}
+}
+
+func TestStartRestoresCredentialsButPublicConfigRedactsThem(t *testing.T) {
+	z := &fakeZalo{sent: make(chan string, 1)}
+	cfg := &domain.BotConfig{ZaloCredentials: json.RawMessage(`{"imei":"saved"}`)}
+	s := New(z, fakeFormatter{}, fakeCodec{}, cfg)
+	defer s.Close()
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if string(z.loginCredentials) != string(cfg.ZaloCredentials) {
+		t.Fatalf("credentials not restored: %s", z.loginCredentials)
+	}
+	if got := s.Config(); len(got.ZaloCredentials) != 0 {
+		t.Fatal("public config leaked credentials")
+	}
 }

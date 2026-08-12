@@ -10,3 +10,5 @@ services:
     envVars:
       - key: SETUP_PASSWORD
         sync: false
+      - key: BUNDLE_ENCRYPTION_KEY
+        generateValue: true
