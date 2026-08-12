@@ -1,0 +1,151 @@
+# GitHub to Zalo Bot
+
+Bot nhận GitHub webhook và gửi thông báo vào nhóm Zalo. Phần dịch vụ được viết bằng Go, còn mọi tương tác với Zalo được cô lập trong một adapter Node.js dùng `zca-js`.
+
+Dự án hướng tới người không chuyên lập trình: có thể triển khai trên Render Free, đăng nhập bằng QR, chọn nhóm và tạo cấu hình ngay trên giao diện web; không cần clone source và không cần database.
+
+## Giới hạn cần biết
+
+Đây là giải pháp dùng API Zalo cá nhân không chính thức. Zalo có thể thay đổi giao thức hoặc giới hạn tài khoản. Nên dùng tài khoản phụ dành riêng cho bot, không gửi thông báo với tần suất quá cao và không dùng cho dữ liệu nhạy cảm.
+
+Render Free sẽ sleep sau 15 phút không có request và có thể mất khoảng một phút để thức lại. GitHub chỉ chờ webhook khoảng 10 giây và không tự redeliver delivery thất bại. Vì vậy webhook có thể đánh thức Render nhưng event đầu tiên sau khi sleep vẫn có thể bị mất. Để nhận thông báo ổn định trên bản Free, hãy dùng một uptime monitor miễn phí gọi `https://<ten-service>.onrender.com/health` mỗi 10 phút. Đây là thao tác trên web, không cần clone hoặc sửa code. Nếu không dùng monitor, bạn chấp nhận khả năng phải vào GitHub Webhook Deliveries và chọn **Redeliver** cho event đầu tiên.
+
+Tham khảo: [giới hạn Render Free](https://render.com/docs/free) và [cách GitHub xử lý webhook thất bại](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries).
+
+Render Free cũng dùng filesystem tạm, vì vậy dự án không lưu phiên vào file. Phiên Zalo và cấu hình được mã hóa thành `BOT_CONFIG_BUNDLE`, sau đó lưu dưới dạng biến môi trường Render để còn nguyên qua sleep, restart và deploy lại.
+
+Cơ chế này không làm cookie Zalo tồn tại vĩnh viễn. Cookie vẫn có thể hết hạn hoặc bị thu hồi khi:
+
+- Đăng xuất tài khoản hoặc đổi mật khẩu.
+- Phiên không hoạt động lâu.
+- Zalo phát hiện hoạt động bất thường.
+- Zalo thay đổi cơ chế đăng nhập hoặc giao thức web.
+
+Khi đó cần quét QR lại và thay `BOT_CONFIG_BUNDLE`. Không có hệ thống dùng cookie cá nhân nào có thể bảo đảm chạy vĩnh viễn.
+
+## Triển khai trên Render Free
+
+[Mở trang Deploy to Render](https://render.com/deploy?repo=https://github.com/HOANGQUANGMINH371195/Github-Zalo-Bot)
+
+1. Đăng nhập Render và tạo Blueprint từ liên kết trên.
+2. Khi Render hỏi `SETUP_PASSWORD`, nhập mật khẩu riêng có ít nhất 12 ký tự. Hãy lưu mật khẩu này; nó vừa bảo vệ trang setup vừa dùng để mã hóa cấu hình.
+3. Chờ deploy xong và mở URL của service.
+4. Trình duyệt hỏi HTTP Basic Auth. Username có thể là `admin`; password là `SETUP_PASSWORD`.
+5. Chọn **Tạo mã QR**, quét bằng tài khoản Zalo dành cho bot và xác nhận trên điện thoại.
+6. Chọn nhóm, repository, branch và event trên giao diện. Người dùng không phải tự tìm Zalo group ID.
+7. Chọn **Tạo cấu hình** rồi sao chép giá trị được tạo.
+8. Trong Render mở **Environment**, thêm `BOT_CONFIG_BUNDLE`, dán giá trị, sau đó chọn **Save and deploy**.
+9. Làm theo thông tin Payload URL và Secret trên giao diện để thêm webhook trong GitHub.
+10. Tạo uptime monitor miễn phí với URL `https://<ten-service>.onrender.com/health`, method GET và chu kỳ 10 phút.
+
+Sau bước 8, mọi lần push code vào repository bot sẽ kích hoạt Render auto-deploy nhưng không làm mất phiên vì biến môi trường vẫn được giữ. Uptime monitor ở bước 10 giữ service sẵn sàng nhận webhook trong giới hạn của Render Free.
+
+Không commit `SETUP_PASSWORD` hoặc `BOT_CONFIG_BUNDLE`. Gói cấu hình dùng AES-256-GCM nhưng người có cả hai biến môi trường vẫn có thể lấy quyền của phiên Zalo.
+
+## Cấu hình GitHub webhook
+
+Trong repository cần theo dõi, mở **Settings**, **Webhooks**, **Add webhook**:
+
+- Payload URL: `https://<ten-service>.onrender.com/webhooks/github`
+- Content type: `application/json`
+- Secret: giá trị giao diện setup sinh ra
+- Active: bật
+
+Nếu trên giao diện chọn **Mọi event**, chọn **Send me everything** trong GitHub. Nếu không, chọn các event tương ứng.
+
+Bot có định dạng chi tiết cho:
+
+- `push`, gồm tạo/xóa branch được thể hiện trong push payload.
+- `pull_request`, `pull_request_review`, `pull_request_review_comment`.
+- `workflow_run`, `workflow_job`.
+- `create`, `delete`.
+- `issues`, `issue_comment`.
+- `release`.
+
+Mọi GitHub event khác vẫn được hỗ trợ bằng định dạng tổng quát gồm tên event, action, người thực hiện, repository và liên kết. Vì payload của GitHub rất đa dạng, định dạng tổng quát không thể cung cấp đầy đủ chi tiết riêng của từng loại event.
+
+Webhook được xác thực bằng HMAC-SHA256, giới hạn payload 2 MiB, kiểm tra đúng repository, lọc branch/event, chống delivery trùng trong bộ nhớ và gửi lại tối đa ba lần khi Zalo lỗi tạm thời.
+
+## Khi phiên Zalo hết hạn
+
+1. Mở URL Render của bot và đăng nhập bằng `SETUP_PASSWORD`.
+2. Chọn **Tạo mã QR** và đăng nhập lại.
+3. Tạo cấu hình mới. Webhook secret cũ được giữ lại nếu service vẫn đọc được bundle cũ.
+4. Thay giá trị `BOT_CONFIG_BUNDLE` trong Render và deploy lại.
+
+Nếu `SETUP_PASSWORD` bị đổi, bundle cũ không thể giải mã. Khi đó xóa `BOT_CONFIG_BUNDLE`, deploy, đăng nhập QR và setup lại từ đầu.
+
+## Kiến trúc DDD
+
+```text
+cmd/server                         composition entry point
+internal/domain                    model và port thuần nghiệp vụ
+internal/application               setup và xử lý notification
+internal/infrastructure/bundle     adapter mã hóa cấu hình
+internal/infrastructure/github     adapter định dạng GitHub event
+internal/infrastructure/zalo       Go adapter gọi bridge nội bộ
+internal/interface/httpui          HTTP webhook, API và setup UI
+internal/initialize                wiring và lifecycle
+bridge                             anti-corruption layer dùng zca-js
+```
+
+Dependency đi từ interface/infrastructure vào application/domain. `domain` không import `zca-js`, HTTP hay chi tiết mã hóa. Vì vậy khi Zalo thay đổi, phần cần sửa chủ yếu nằm trong `bridge/server.mjs`; business rule và webhook không bị ảnh hưởng.
+
+## Chạy local
+
+Yêu cầu Go 1.22 trở lên và Node.js 20 trở lên.
+
+```bash
+cd bridge
+npm ci
+cd ..
+export SETUP_PASSWORD='a-local-password-at-least-12-chars'
+go run ./cmd/server
+```
+
+Mở `http://localhost:10000`. Tiến trình Go tự khởi động và quản lý bridge Node.js.
+
+Kiểm tra toàn bộ:
+
+```bash
+make check
+docker build -t github-zalo-bot .
+```
+
+## Nâng cấp zca-js
+
+Phiên bản được khóa trong `bridge/package.json` và `bridge/package-lock.json` để build có thể tái lập. Dependabot kiểm tra hằng tuần và tạo pull request khi có bản mới.
+
+Nâng cấp thủ công:
+
+```bash
+cd bridge
+npm install zca-js@latest --save-exact
+npm run check
+cd ..
+go test ./...
+docker build -t github-zalo-bot .
+```
+
+Nếu API mới không tương thích, chỉ điều chỉnh `bridge/server.mjs` theo API mới rồi chạy lại CI. Không đưa code giải mã giao thức Zalo vào domain hoặc application.
+
+## CI/CD
+
+- CI chạy Go race tests, vet, build, Node syntax check, npm audit và Docker build.
+- CodeQL quét Go và JavaScript trên pull request, main và lịch hằng tuần.
+- Dependabot theo dõi npm, Go modules, Docker image và GitHub Actions.
+- Render tự deploy mỗi commit vào `main`.
+- Tag dạng `v*` tạo container release trên GitHub Container Registry.
+
+## Ghi công
+
+Dự án này sẽ không thể hình thành nếu thiếu công sức của các dự án cộng đồng sau:
+
+- Chân thành cảm ơn [RFS-ADRENO/zca-js](https://github.com/RFS-ADRENO/zca-js) đã duy trì phần triển khai Zalo mới và thường xuyên cập nhật. Dự án này dùng `zca-js` trực tiếp qua adapter Node.js.
+- Chân thành cảm ơn [tranhaonguyendev/Za-go](https://github.com/tranhaonguyendev/Za-go) đã cung cấp bản triển khai Go và nhiều tham chiếu có giá trị về model, request flow và cách tổ chức mã nguồn Zalo.
+
+GitHub to Zalo Bot là dự án độc lập, không thuộc GitHub, Zalo, `zca-js` hoặc `Za-go`.
+
+## License
+
+MIT. Xem [LICENSE](LICENSE).
