@@ -40,8 +40,6 @@ Khi đó cần quét QR lại và thay `BOT_CONFIG_BUNDLE`. Không có hệ th�
 
 Sau bước 8, mọi lần push code vào repository bot sẽ kích hoạt Render auto-deploy nhưng không làm mất phiên vì biến môi trường vẫn được giữ. Uptime monitor ở bước 10 giữ service sẵn sàng nhận webhook trong giới hạn của Render Free.
 
-Không commit `SETUP_PASSWORD` hoặc `BOT_CONFIG_BUNDLE`. Gói cấu hình dùng AES-256-GCM nhưng người có cả hai biến môi trường vẫn có thể lấy quyền của phiên Zalo.
-
 ## Cấu hình GitHub webhook
 
 Trong repository cần theo dõi, mở **Settings**, **Webhooks**, **Add webhook**:
@@ -137,14 +135,12 @@ Nếu API mới không tương thích, chỉ điều chỉnh `bridge/server.mjs`
 - Render tự deploy mỗi commit vào `main`.
 - Tag dạng `v*` tạo container release trên GitHub Container Registry.
 
-## Ghi công
+## Cảm ơn
 
 Dự án này sẽ không thể hình thành nếu thiếu công sức của các dự án cộng đồng sau:
 
 - Chân thành cảm ơn [RFS-ADRENO/zca-js](https://github.com/RFS-ADRENO/zca-js) đã duy trì phần triển khai Zalo mới và thường xuyên cập nhật. Dự án này dùng `zca-js` trực tiếp qua adapter Node.js.
 - Chân thành cảm ơn [tranhaonguyendev/Za-go](https://github.com/tranhaonguyendev/Za-go) đã cung cấp bản triển khai Go và nhiều tham chiếu có giá trị về model, request flow và cách tổ chức mã nguồn Zalo.
-
-GitHub to Zalo Bot là dự án độc lập, không thuộc GitHub, Zalo, `zca-js` hoặc `Za-go`.
 
 ## License
 
