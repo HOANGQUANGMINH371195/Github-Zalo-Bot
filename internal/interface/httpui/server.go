@@ -1,8 +1,10 @@
 package httpui
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,17 +23,19 @@ var webFiles embed.FS
 type Server struct {
 	app      *application.Service
 	password string
+	session  string
 	limiter  *loginLimiter
 }
 
 func New(app *application.Service, password string) http.Handler {
-	s := &Server{app: app, password: password, limiter: newLoginLimiter()}
+	s := &Server{app: app, password: password, session: randomSession(), limiter: newLoginLimiter()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /ready", s.ready)
 	mux.HandleFunc("POST /webhooks/github", s.webhook)
-	mux.Handle("GET /", s.auth(http.HandlerFunc(s.index)))
-	mux.Handle("GET /assets/", s.auth(http.HandlerFunc(s.asset)))
+	mux.HandleFunc("GET /", s.index)
+	mux.HandleFunc("GET /assets/", s.asset)
+	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.Handle("GET /api/setup/status", s.auth(http.HandlerFunc(s.status)))
 	mux.Handle("GET /api/setup/config", s.auth(http.HandlerFunc(s.config)))
 	mux.Handle("POST /api/setup/qr", s.auth(http.HandlerFunc(s.startQR)))
@@ -43,22 +47,46 @@ func New(app *application.Service, password string) http.Handler {
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		clientIP := requestIP(r)
-		if !s.limiter.allow(clientIP) {
-			w.Header().Set("Retry-After", "60")
-			http.Error(w, "Quá nhiều lần đăng nhập thất bại; hãy thử lại sau", http.StatusTooManyRequests)
+		cookie, err := r.Cookie("gzb_setup")
+		if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(s.session)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Cần đăng nhập bằng SETUP_PASSWORD"})
 			return
 		}
-		_, password, ok := r.BasicAuth()
-		if !ok || subtle.ConstantTimeCompare([]byte(password), []byte(s.password)) != 1 {
-			s.limiter.failure(clientIP)
-			w.Header().Set("WWW-Authenticate", `Basic realm="GitHub Zalo Bot setup", charset="UTF-8"`)
-			http.Error(w, "Cần đăng nhập bằng mật khẩu SETUP_PASSWORD", http.StatusUnauthorized)
-			return
-		}
-		s.limiter.success(clientIP)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	clientIP := requestIP(r)
+	if !s.limiter.allow(clientIP) {
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Quá nhiều lần đăng nhập thất bại; hãy thử lại sau"})
+		return
+	}
+	var input struct {
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(w, r, &input); err != nil || subtle.ConstantTimeCompare([]byte(input.Password), []byte(s.password)) != 1 {
+		s.limiter.failure(clientIP)
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Mật khẩu không đúng"})
+		return
+	}
+	s.limiter.success(clientIP)
+	http.SetCookie(w, &http.Cookie{Name: "gzb_setup", Value: s.session, Path: "/", MaxAge: 12 * 60 * 60, HttpOnly: true, Secure: requestHTTPS(r), SameSite: http.SameSiteStrictMode})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func randomSession() string {
+	value := make([]byte, 32)
+	if _, err := rand.Read(value); err != nil {
+		panic("cannot generate setup session")
+	}
+	return hex.EncodeToString(value)
+}
+
+func requestHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 func (s *Server) asset(w http.ResponseWriter, r *http.Request) {

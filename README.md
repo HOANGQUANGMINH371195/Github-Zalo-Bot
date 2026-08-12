@@ -43,9 +43,9 @@ Khi đó cần quét QR lại và thay `BOT_CONFIG_BUNDLE`. Không có hệ th�
 1. Đăng nhập Render và tạo Blueprint từ liên kết trên.
 2. Khi Render hỏi `SETUP_PASSWORD`, nhập mật khẩu riêng có ít nhất 12 ký tự. Hãy lưu mật khẩu này để mở trang setup. Render tự sinh `BUNDLE_ENCRYPTION_KEY` riêng để mã hóa cấu hình.
 3. Chờ deploy xong và mở URL của service.
-4. Trình duyệt hỏi HTTP Basic Auth. Username có thể là `admin`; password là `SETUP_PASSWORD`.
+4. Trang setup hiện form đăng nhập. Chỉ nhập `SETUP_PASSWORD`; không có username.
 5. Chọn **Tạo mã QR**, quét bằng tài khoản Zalo dành cho bot và xác nhận trên điện thoại.
-6. Chọn nhóm, repository, branch và event trên giao diện. Người dùng không phải tự tìm Zalo group ID.
+6. Chọn nhóm Zalo trên giao diện. Bot tự nhận repository từ payload đã ký, đồng thời theo dõi mọi nhánh và mọi event được workflow hỗ trợ.
 7. Chọn **Tạo cấu hình** rồi sao chép giá trị được tạo.
 8. Trong Render mở **Environment**, thêm `BOT_CONFIG_BUNDLE`, dán giá trị, sau đó chọn **Save and deploy**.
 9. Trong repository cần theo dõi, tạo Actions secret và file workflow đúng theo nội dung giao diện sinh sẵn. Có thể tạo cả hai trực tiếp trên website GitHub.
@@ -60,7 +60,9 @@ Trong repository cần theo dõi:
 2. Mở tab **Actions** hoặc **Code**, tạo `.github/workflows/zalo-notify.yml` và dán workflow do giao diện bot sinh ra.
 3. Commit file. Từ event tiếp theo, Action sẽ đánh thức Render và retry tối đa khoảng vài phút.
 
-Workflow chỉ chạy cho các event được liệt kê trong file. GitHub không có wildcard “mọi event” cho Actions, nên lựa chọn **Mọi event được liệt kê** sinh danh sách các event phổ biến mà dự án hỗ trợ. Trigger `workflow_run` mặc định theo dõi workflow tên `CI`; sửa `workflows: ["CI"]` trong YAML nếu workflow nguồn dùng tên khác. Giới hạn này cũng tránh workflow thông báo tự kích hoạt lại chính nó. Có thể bổ sung trigger hợp lệ khác; formatter tổng quát vẫn xử lý payload đó. Với pull request từ fork, GitHub không cấp repository secret cho workflow không tin cậy nên thông báo có thể bị bỏ qua.
+Workflow được sinh tự động với tất cả event repository mà GitHub Actions hỗ trợ và không có bộ lọc branch. GitHub Actions không cung cấp wildcard cho tên event nên danh sách trigger được ghi rõ trong YAML. Trigger `workflow_run` mặc định theo dõi workflow tên `CI`; sửa `workflows: ["CI"]` nếu workflow nguồn dùng tên khác. Giới hạn này tránh workflow thông báo tự kích hoạt lại chính nó. Với pull request từ fork, GitHub không cấp repository secret cho workflow không tin cậy nên thông báo có thể bị bỏ qua.
+
+Workflow relay là mã Node độc lập nằm ngay trong file YAML, không gọi external action. Vì vậy policy của organization chặn action bên ngoài không ảnh hưởng đến bot.
 
 Bot có định dạng chi tiết cho:
 
@@ -73,12 +75,12 @@ Bot có định dạng chi tiết cho:
 
 Mọi GitHub event khác vẫn được hỗ trợ bằng định dạng tổng quát gồm tên event, action, người thực hiện, repository và liên kết. Vì payload của GitHub rất đa dạng, định dạng tổng quát không thể cung cấp đầy đủ chi tiết riêng của từng loại event.
 
-Action ký payload bằng HMAC-SHA256. Server giới hạn payload 2 MiB, kiểm tra đúng repository, lọc branch/event, chống delivery trùng trong bộ nhớ và gửi lại tối đa ba lần khi Zalo lỗi tạm thời. Secret không được ghi vào workflow hay log.
+Workflow ký payload bằng HMAC-SHA256. Server giới hạn payload 2 MiB, tự đọc repository từ payload, chống delivery trùng trong bộ nhớ và gửi lại tối đa ba lần khi Zalo lỗi tạm thời. Secret chỉ nằm trong GitHub Actions secret, không được ghi vào workflow hay log. Chỉ đặt secret này trong repository mà bạn muốn cho phép gửi thông báo.
 
 ## Khi phiên Zalo hết hạn
 
 1. Mở URL Render của bot và đăng nhập bằng `SETUP_PASSWORD`.
-2. Chọn **Tạo mã QR** và đăng nhập lại.
+2. Chọn **Tạo mã QR** và đăng nhập lại. Ngay khi tạo QR mới, giao diện xóa danh sách nhóm cũ; sau khi xác nhận, nó chỉ tải nhóm của tài khoản vừa đăng nhập.
 3. Tạo cấu hình mới. Webhook secret cũ được giữ lại nếu service vẫn đọc được bundle cũ.
 4. Thay giá trị `BOT_CONFIG_BUNDLE` trong Render và deploy lại.
 

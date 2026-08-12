@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -18,17 +17,12 @@ import (
 	"github.com/HOANGQUANGMINH371195/Github-Zalo-Bot/internal/domain"
 )
 
-var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-
 type BundleCodec interface {
 	Encode(domain.BotConfig) (string, error)
 }
 
 type SetupInput struct {
-	Repository string   `json:"repository"`
-	Branches   []string `json:"branches"`
-	Events     []string `json:"events"`
-	GroupID    string   `json:"groupId"`
+	GroupID string `json:"groupId"`
 }
 
 type SetupResult struct {
@@ -107,24 +101,12 @@ func (s *Service) LoginStatus(ctx context.Context) (domain.LoginStatus, error) {
 func (s *Service) Groups(ctx context.Context) ([]domain.Group, error) { return s.zalo.Groups(ctx) }
 
 func (s *Service) CompleteSetup(ctx context.Context, input SetupInput) (SetupResult, error) {
-	input.Repository = strings.TrimSpace(input.Repository)
 	input.GroupID = strings.TrimSpace(input.GroupID)
-	if !repositoryPattern.MatchString(input.Repository) {
-		return SetupResult{}, errors.New("repository phải có dạng owner/name")
-	}
 	if input.GroupID == "" {
 		return SetupResult{}, errors.New("hãy chọn nhóm Zalo")
 	}
-	if len(input.GroupID) > 128 || len(input.Branches) > 100 || len(input.Events) > 100 {
+	if len(input.GroupID) > 128 {
 		return SetupResult{}, errors.New("cấu hình vượt quá giới hạn cho phép")
-	}
-	for _, value := range append(append([]string(nil), input.Branches...), input.Events...) {
-		if len(value) > 200 {
-			return SetupResult{}, errors.New("tên branch hoặc event quá dài")
-		}
-	}
-	if len(input.Events) == 0 {
-		input.Events = []string{"push", "pull_request", "workflow_run"}
 	}
 	credentials, err := s.zalo.ExportCredentials(ctx)
 	if err != nil {
@@ -143,7 +125,7 @@ func (s *Service) CompleteSetup(ctx context.Context, input SetupInput) (SetupRes
 		}
 	}
 	cfg := domain.BotConfig{
-		Version: 1, Repository: input.Repository, Branches: cleanList(input.Branches), Events: cleanList(input.Events),
+		Version: 2, Events: []string{"*"},
 		GroupID: input.GroupID, WebhookSecret: secret, ZaloCredentials: json.RawMessage(credentials),
 	}
 	bundle, err := s.codec.Encode(cfg)
@@ -175,7 +157,9 @@ func (s *Service) HandleWebhook(ctx context.Context, event, deliveryID, signatur
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(n.Repository, cfg.Repository) {
+	// Bundles v1 had an explicit repository allowlist. Bundles v2 rely on the
+	// per-repository Actions secret and accept the repository signed in payload.
+	if cfg.Repository != "" && !strings.EqualFold(n.Repository, cfg.Repository) {
 		return ErrRepositoryNotAllowed
 	}
 	if n.Message == "" || !eventAllowed(cfg.Events, event) || !allowed(cfg.Branches, n.Branch) {

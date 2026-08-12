@@ -46,14 +46,17 @@ func (fakeFormatter) Format(event string, _ []byte) (domain.Notification, error)
 	return domain.Notification{Event: event, Repository: "owner/repo", Branch: "main", Message: "hello"}, nil
 }
 
-type fakeCodec struct{}
+type fakeCodec struct{ encoded domain.BotConfig }
 
-func (fakeCodec) Encode(domain.BotConfig) (string, error) { return "bundle", nil }
+func (f *fakeCodec) Encode(config domain.BotConfig) (string, error) {
+	f.encoded = config
+	return "bundle", nil
+}
 
 func TestHandleWebhook(t *testing.T) {
 	z := &fakeZalo{sent: make(chan string, 1)}
 	cfg := &domain.BotConfig{Repository: "owner/repo", GroupID: "1", WebhookSecret: "secret", Events: []string{"push"}}
-	s := New(z, fakeFormatter{}, fakeCodec{}, cfg)
+	s := New(z, fakeFormatter{}, &fakeCodec{}, cfg)
 	defer s.Close()
 	payload := []byte(`{}`)
 	mac := hmac.New(sha256.New, []byte("secret"))
@@ -84,7 +87,7 @@ func TestEventGroups(t *testing.T) {
 func TestHandleWebhookRejectsUnavailableZaloSoRelayCanRetry(t *testing.T) {
 	z := &fakeZalo{sent: make(chan string, 1), status: "login_required"}
 	cfg := &domain.BotConfig{Repository: "owner/repo", GroupID: "1", WebhookSecret: "secret", Events: []string{"push"}}
-	s := New(z, fakeFormatter{}, fakeCodec{}, cfg)
+	s := New(z, fakeFormatter{}, &fakeCodec{}, cfg)
 	defer s.Close()
 	payload := []byte(`{}`)
 	mac := hmac.New(sha256.New, []byte("secret"))
@@ -98,7 +101,7 @@ func TestHandleWebhookRejectsUnavailableZaloSoRelayCanRetry(t *testing.T) {
 func TestStartRestoresCredentialsButPublicConfigRedactsThem(t *testing.T) {
 	z := &fakeZalo{sent: make(chan string, 1)}
 	cfg := &domain.BotConfig{ZaloCredentials: json.RawMessage(`{"imei":"saved"}`)}
-	s := New(z, fakeFormatter{}, fakeCodec{}, cfg)
+	s := New(z, fakeFormatter{}, &fakeCodec{}, cfg)
 	defer s.Close()
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)
@@ -108,5 +111,25 @@ func TestStartRestoresCredentialsButPublicConfigRedactsThem(t *testing.T) {
 	}
 	if got := s.Config(); len(got.ZaloCredentials) != 0 {
 		t.Fatal("public config leaked credentials")
+	}
+}
+
+func TestCompleteSetupAutomaticallyAllowsAllRepositoriesBranchesAndEvents(t *testing.T) {
+	z := &fakeZalo{sent: make(chan string, 1)}
+	codec := &fakeCodec{}
+	s := New(z, fakeFormatter{}, codec, nil)
+	defer s.Close()
+	result, err := s.CompleteSetup(context.Background(), SetupInput{GroupID: "group-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Bundle != "bundle" || result.WebhookSecret == "" {
+		t.Fatalf("unexpected setup result: %#v", result)
+	}
+	if codec.encoded.Version != 2 || codec.encoded.Repository != "" || len(codec.encoded.Branches) != 0 {
+		t.Fatalf("unexpected auto config: %#v", codec.encoded)
+	}
+	if len(codec.encoded.Events) != 1 || codec.encoded.Events[0] != "*" {
+		t.Fatalf("events should allow all: %#v", codec.encoded.Events)
 	}
 }

@@ -10,20 +10,20 @@
   <section class="hero"><h1>GitHub to Zalo Bot</h1><p>Thiết lập bot thông báo cho nhóm Zalo mà không cần clone hay chạy lệnh.</p></section>
   <div class="notice small">Zalo cá nhân không cung cấp API bot chính thức. Hãy dùng tài khoản phụ và tránh gửi quá nhiều thông báo.</div>
 
-  <section class="card"><h2><span class="step">1</span>Đăng nhập tài khoản bot</h2><p class="muted">Mở Zalo trên điện thoại, quét QR rồi xác nhận đăng nhập.</p><button id="qrButton">Tạo mã QR</button><img id="qr" class="qr" alt="Mã QR đăng nhập Zalo"><div id="loginStatus" class="status">Chưa đăng nhập</div></section>
+  <section id="authCard" class="card"><h2>Đăng nhập trang thiết lập</h2><p class="muted">Nhập SETUP_PASSWORD đã đặt trên Render. Không cần username.</p><label>Mật khẩu</label><input id="password" type="password" autocomplete="current-password"><button id="loginButton">Đăng nhập</button><div id="authError" class="error"></div></section>
+
+  <div id="setup" class="hidden"><section class="card"><h2><span class="step">1</span>Đăng nhập tài khoản bot</h2><p class="muted">Mở Zalo trên điện thoại, quét QR rồi xác nhận đăng nhập.</p><button id="qrButton">Tạo mã QR</button><img id="qr" class="qr" alt="Mã QR đăng nhập Zalo"><div id="loginStatus" class="status">Chưa đăng nhập</div></section>
 
   <section id="configCard" class="card hidden"><h2><span class="step">2</span>Chọn nơi nhận thông báo</h2>
-    <label>Nhóm Zalo</label><select id="group"><option>Đang tải danh sách nhóm…</option></select>
-    <label>GitHub repository</label><input id="repo" value="AI20K-Build-Phase-Cohort-3/P-151" placeholder="owner/repository">
-    <label>Nhánh cần theo dõi <span class="muted small">(để trống = mọi nhánh)</span></label><input id="branches" placeholder="main, develop, feat/data">
-    <label>Sự kiện</label><div class="checks">
-      <label><input type="checkbox" name="event" value="push" checked>Push / branch</label><label><input type="checkbox" name="event" value="pull_request" checked>Pull request / review</label><label><input type="checkbox" name="event" value="workflow_run">GitHub Actions (workflow tên CI)</label><label><input type="checkbox" name="event" value="issues">Issues</label><label><input type="checkbox" name="event" value="issue_comment">Issue comments</label><label><input type="checkbox" name="event" value="release">Releases</label><label><input type="checkbox" name="event" value="*">Mọi event được liệt kê</label>
-    </div><button id="finish">Tạo cấu hình</button><div id="formError" class="error"></div>
+    <label>Nhóm Zalo của tài khoản vừa đăng nhập</label><select id="group"><option>Đang tải danh sách nhóm…</option></select>
+    <p class="muted small">Bot tự theo dõi mọi nhánh và mọi event GitHub Actions hỗ trợ. Repository được nhận tự động từ payload đã ký; bạn không cần nhập tên.</p>
+    <button id="finish">Tạo cấu hình</button><div id="formError" class="error"></div>
   </section>
 
   <section id="resultCard" class="card hidden">
     <h2><span class="step">3</span>Lưu cấu hình vào Render</h2><p>Trong Render, mở <b>Environment</b>, thêm biến <code>BOT_CONFIG_BUNDLE</code>, dán giá trị dưới đây rồi chọn <b>Save and deploy</b>.</p><pre id="bundle"></pre><button id="copyBundle">Sao chép BOT_CONFIG_BUNDLE</button><p class="muted small">Gói được mã hóa bằng khóa riêng Render tự sinh và chứa phiên Zalo. Không chia sẻ giá trị này.</p>
-    <h2><span class="step">4</span>Đánh thức bot bằng GitHub Actions</h2><p>Trong repository cần theo dõi, tạo Actions secret tên <code>ZALO_BOT_WEBHOOK_SECRET</code> với giá trị dưới đây.</p><pre id="secret"></pre><button id="copySecret">Sao chép secret</button><p>Sau đó tạo file <code>.github/workflows/zalo-notify.yml</code> bằng nội dung này:</p><pre id="workflow"></pre><button id="copyWorkflow">Sao chép workflow</button><p class="notice small">Không cần uptime monitor. Action chỉ chạy khi có sự kiện, tự thử lại trong lúc Render thức dậy, rồi service được phép sleep trở lại.</p>
+    <h2><span class="step">4</span>Đánh thức bot bằng GitHub Actions</h2><p>Trong repository cần theo dõi, tạo Actions secret tên <code>ZALO_BOT_WEBHOOK_SECRET</code> với giá trị dưới đây.</p><pre id="secret"></pre><button id="copySecret">Sao chép secret</button><p>Sau đó tạo file <code>.github/workflows/zalo-notify.yml</code> bằng nội dung này:</p><pre id="workflow"></pre><button id="copyWorkflow">Sao chép workflow</button><p class="notice small">Không cần uptime monitor hoặc external action. Workflow chỉ chạy khi có sự kiện, tự thử lại trong lúc Render thức dậy, rồi service được phép sleep trở lại.</p>
   </section>
+  </div>
 </main>
 <script src="/assets/app.js" defer></script></body></html>
