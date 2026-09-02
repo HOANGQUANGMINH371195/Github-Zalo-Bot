@@ -3,7 +3,7 @@ WORKDIR /src/bridge
 COPY bridge/package.json bridge/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
-FROM golang:1.23-bookworm AS go-build
+FROM golang:1.27-bookworm AS go-build
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
