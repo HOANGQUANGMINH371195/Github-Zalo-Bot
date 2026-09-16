@@ -9,6 +9,6 @@
     "check": "node --check server.mjs"
   },
   "dependencies": {
-    "zca-js": "2.1.2"
+    "zca-js": "2.2.0"
   }
 }
